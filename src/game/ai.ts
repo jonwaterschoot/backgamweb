@@ -226,8 +226,16 @@ export function aiShouldAcceptDouble(s: BoardState, level: Difficulty): boolean 
   return sc > threshold;
 }
 
+// Chance per turn that the computer offers when its score allows a double.
+// Rolled again every turn, so a lasting lead still leads to an offer.
+const DOUBLE_OFFER_CHANCE: Record<Difficulty, number> = {
+  easy: 0.5,
+  medium: 0.35,
+  hard: 1,
+};
+
 export function aiShouldOfferDouble(s: BoardState, level: Difficulty): boolean {
-  if (level === 'easy' && Math.random() < 0.5) return false;
+  if (Math.random() >= DOUBLE_OFFER_CHANCE[level]) return false;
   const sc = evaluateBoardForBlack(s, false);
   const minOffer = level === 'hard' ? 14 : 18;
   const maxOffer = 34;
