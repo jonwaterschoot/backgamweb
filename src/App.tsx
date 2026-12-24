@@ -14,7 +14,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { BackgammonController } from './game/BackgammonController';
-import { downloadPortableHtml } from './game/portableHtml';
+import { downloadPortableHtml, IS_PORTABLE } from './game/downloadPortable';
 import { soundFX } from './game/sound';
 import { Difficulty, GameSettings, HudSnapshot, WHITE } from './game/types';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -54,6 +54,9 @@ function loadSettings(): GameSettings {
   }
 }
 
+const UTILITY_BTN =
+  'min-h-[40px] sm:min-h-[42px] short:min-h-[36px] portrait:min-h-[46px] px-1 py-1 rounded-lg border border-[#9b7333]/75 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] text-[10.5px] sm:text-xs font-semibold flex flex-col items-center justify-center gap-0.5 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer';
+
 export default function App() {
   const boardAreaRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -83,8 +86,6 @@ export default function App() {
   const [winModalDismissed, setWinModalDismissed] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isPortrait, setIsPortrait] = useState(false);
-  const [portraitIgnored, setPortraitIgnored] = useState(false);
 
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
@@ -129,26 +130,22 @@ export default function App() {
     });
     controllerRef.current = ctrl;
 
-    const handleResize = () => {
-      setIsPortrait(window.innerHeight > window.innerWidth * 1.05);
-      ctrl.computeLayout();
-    };
-    const handleOrientation = () => {
-      window.setTimeout(handleResize, 180);
-    };
-    const handleFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-      ctrl.computeLayout();
-    };
-
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    window.addEventListener('orientationchange', handleOrientation);
+    // Observing the container also covers rail/bar changes and late fullscreen resizes.
+    const resizeObserver = new ResizeObserver(() => ctrl.computeLayout());
+    resizeObserver.observe(container);
+    const handleFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', handleFsChange);
 
+    // Canvas text does not repaint by itself when a web font arrives.
+    void Promise.all([
+      document.fonts.load('700 16px "Plus Jakarta Sans"'),
+      document.fonts.load('700 16px "Fraunces"'),
+    ])
+      .then(() => ctrl.computeLayout())
+      .catch(() => {});
+
     return () => {
-      window.removeEventListener('resize', handleResize);
-      window.removeEventListener('orientationchange', handleOrientation);
+      resizeObserver.disconnect();
       document.removeEventListener('fullscreenchange', handleFsChange);
       ctrl.destroy();
       controllerRef.current = null;
@@ -182,16 +179,6 @@ export default function App() {
     try {
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-        try {
-          const orientation = screen.orientation as unknown as {
-            lock?: (o: string) => Promise<void>;
-          };
-          if (orientation && typeof orientation.lock === 'function') {
-            await orientation.lock('landscape');
-          }
-        } catch {
-          // Orientation lock unsupported on desktop browsers
-        }
       } else {
         await document.exitFullscreen();
       }
@@ -238,9 +225,18 @@ export default function App() {
     controllerRef.current?.startNewGame();
   };
 
-  const handleDownloadHtml = () => {
-    downloadPortableHtml();
-    showToast('Downloaded backgammon.html', 2000);
+  const handleDownloadHtml = async () => {
+    try {
+      await downloadPortableHtml();
+      showToast('Downloaded backgammon.html', 2000);
+    } catch {
+      showToast(
+        import.meta.env.DEV
+          ? 'Download needs a production build: run npm run build'
+          : 'Download failed. Check your connection and try again.',
+        2600
+      );
+    }
   };
 
   const confirmProgressPct =
@@ -270,7 +266,7 @@ export default function App() {
 
   return (
     <div
-      className="flex flex-row w-screen h-[100dvh] overflow-hidden"
+      className="flex flex-row portrait:flex-col w-full h-[100dvh] overflow-hidden"
       style={{
         paddingTop: 'env(safe-area-inset-top)',
         paddingRight: 'env(safe-area-inset-right)',
@@ -281,7 +277,7 @@ export default function App() {
       {/* Main Horizontal Wooden Board Area */}
       <main
         ref={boardAreaRef}
-        className="relative flex-1 flex items-center justify-center overflow-hidden p-1.5 sm:p-2.5"
+        className="relative flex-1 min-w-0 min-h-0 flex items-center justify-center overflow-hidden p-1.5 sm:p-2.5"
       >
         <canvas
           ref={canvasRef}
@@ -301,12 +297,12 @@ export default function App() {
         </div>
       </main>
 
-      {/* Compact Right Mahogany & Brass Control Rail */}
-      <aside className="w-[74px] sm:w-[92px] md:w-[102px] shrink-0 bg-gradient-to-b from-[#331a0e] to-[#1e0f07] border-l border-[#5c341d] shadow-[-6px_0_20px_rgba(0,0,0,0.55)] flex flex-col items-center justify-between py-2.5 px-1.5 sm:px-2 gap-2 z-10">
-        {/* Top Turn Readout + Primary Gameplay Actions */}
-        <div className="flex flex-col items-center gap-1.5 w-full">
+      {/* Mahogany & Brass Controls: right rail in landscape, bottom bar in portrait */}
+      <aside className="w-[74px] sm:w-[92px] md:w-[102px] portrait:w-full shrink-0 min-h-0 bg-gradient-to-b from-[#331a0e] to-[#1e0f07] border-l portrait:border-l-0 portrait:border-t border-[#5c341d] shadow-[-6px_0_20px_rgba(0,0,0,0.55)] flex flex-col items-center justify-between py-2.5 short:py-2 px-1.5 sm:px-2 portrait:px-2.5 gap-2 z-10">
+        {/* Turn Readout + Primary Gameplay Actions: always visible */}
+        <div className="flex flex-col portrait:grid portrait:grid-cols-3 items-center gap-1.5 w-full max-w-xl shrink-0">
           {/* Clean unboxed turn & pip readout */}
-          <div className="w-full pb-2 mb-0.5 border-b border-[#d4a656]/20 text-center">
+          <div className="w-full pb-2 mb-0.5 short:pb-1.5 short:mb-0 portrait:p-0 portrait:m-0 border-b portrait:border-b-0 border-[#d4a656]/20 text-center">
             <div className="flex items-center justify-center gap-1.5">
               <span
                 aria-hidden="true"
@@ -337,7 +333,7 @@ export default function App() {
             type="button"
             onClick={handleMainAction}
             disabled={mainDisabled}
-            className={`relative overflow-hidden w-full min-h-[44px] sm:min-h-[48px] px-1.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-bold flex flex-col items-center justify-center gap-0.5 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer disabled:opacity-35 disabled:cursor-default ${
+            className={`relative overflow-hidden w-full min-h-[44px] sm:min-h-[48px] short:min-h-[42px] portrait:min-h-[52px] px-1.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-bold flex flex-col short:flex-row items-center justify-center gap-0.5 short:gap-1.5 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer disabled:opacity-35 disabled:cursor-default ${
               isReplayMode
                 ? 'bg-gradient-to-b from-[#e0b35e] to-[#a57120] text-[#1c0c04] border-[#ffe3a3] btn-attention'
                 : isConfirmMode
@@ -378,19 +374,25 @@ export default function App() {
             type="button"
             onClick={() => controllerRef.current?.undoLastStep()}
             disabled={!hud.canUndo}
-            className="w-full min-h-[40px] sm:min-h-[44px] px-1.5 py-1.5 rounded-lg border border-[#9b7333]/80 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] text-[11px] sm:text-xs font-semibold flex flex-col items-center justify-center gap-0.5 shadow-sm transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer disabled:opacity-35 disabled:cursor-default"
+            className="w-full min-h-[40px] sm:min-h-[44px] short:min-h-[38px] portrait:min-h-[52px] px-1.5 py-1.5 rounded-lg border border-[#9b7333]/80 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] text-[11px] sm:text-xs font-semibold flex flex-col short:flex-row items-center justify-center gap-0.5 short:gap-1.5 shadow-sm transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer disabled:opacity-35 disabled:cursor-default"
           >
             <Undo2 className="w-4 h-4 shrink-0" />
             <span>Undo</span>
           </button>
         </div>
 
-        {/* Bottom Utility Controls */}
-        <div className="flex flex-col items-center gap-1.5 w-full">
+        {/* Utility Controls: compact grid on short screens, scrolls if it still cannot fit */}
+        <div
+          className={`grid grid-cols-2 ${
+            IS_PORTABLE ? 'portrait:grid-cols-4' : 'portrait:grid-cols-5'
+          } gap-1.5 w-full max-w-xl min-h-0 overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none]`}
+        >
           <button
             type="button"
             onClick={openSettings}
-            className="w-full min-h-[40px] sm:min-h-[42px] px-1.5 py-1 rounded-lg border border-[#9b7333]/75 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] text-[10.5px] sm:text-xs font-semibold flex flex-col items-center justify-center gap-0.5 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer"
+            aria-label={`Setup, difficulty ${levelTitle}`}
+            title="Setup"
+            className={`${UTILITY_BTN} col-span-2 portrait:col-span-1 short:flex-row short:gap-1.5`}
           >
             <Settings className="w-4 h-4 shrink-0 text-[#e2b96c]" />
             <span>{levelTitle}</span>
@@ -402,50 +404,59 @@ export default function App() {
               soundFX.unlock();
               setSettings((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }));
             }}
-            className="w-full min-h-[40px] sm:min-h-[42px] px-1.5 py-1 rounded-lg border border-[#9b7333]/75 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] text-[10.5px] sm:text-xs font-semibold flex flex-col items-center justify-center gap-0.5 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer"
+            aria-label="Sound"
+            aria-pressed={settings.soundEnabled}
+            title="Sound"
+            className={`${UTILITY_BTN} col-span-2 portrait:col-span-1 ${
+              IS_PORTABLE ? 'short:flex-row short:gap-1.5' : 'short:col-span-1'
+            }`}
           >
             {settings.soundEnabled && settings.volume > 0 ? (
               <Volume2 className="w-4 h-4 shrink-0 text-[#e2b96c]" />
             ) : (
               <VolumeX className="w-4 h-4 shrink-0 text-[#a58c6c]" />
             )}
-            <span>Sound</span>
+            <span className={IS_PORTABLE ? '' : 'short:hidden'}>Sound</span>
+          </button>
+
+          {!IS_PORTABLE && (
+            <button
+              type="button"
+              onClick={() => void handleDownloadHtml()}
+              aria-label="Download backgammon.html"
+              title="Download single-file offline backgammon.html"
+              className={`${UTILITY_BTN} col-span-2 portrait:col-span-1 short:col-span-1`}
+            >
+              <Download className="w-4 h-4 shrink-0 text-[#e2b96c]" />
+              <span className="short:hidden">HTML</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            aria-label="Toggle Fullscreen"
+            title="Fullscreen"
+            className={UTILITY_BTN}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-4 h-4 shrink-0 text-[#e2b96c]" />
+            ) : (
+              <Maximize2 className="w-4 h-4 shrink-0 text-[#e2b96c]" />
+            )}
+            <span className="hidden portrait:inline">Full</span>
           </button>
 
           <button
             type="button"
-            onClick={handleDownloadHtml}
-            title="Download single-file offline backgammon.html"
-            className="w-full min-h-[40px] sm:min-h-[42px] px-1.5 py-1 rounded-lg border border-[#9b7333]/75 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] text-[10.5px] sm:text-xs font-semibold flex flex-col items-center justify-center gap-0.5 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer"
+            onClick={openHelp}
+            aria-label="Rules and Help"
+            title="Rules"
+            className={UTILITY_BTN}
           >
-            <Download className="w-4 h-4 shrink-0 text-[#e2b96c]" />
-            <span>HTML</span>
+            <HelpCircle className="w-4 h-4 shrink-0 text-[#e2b96c]" />
+            <span className="hidden portrait:inline">Rules</span>
           </button>
-
-          <div className="grid grid-cols-2 gap-1 w-full">
-            <button
-              type="button"
-              onClick={toggleFullscreen}
-              aria-label="Toggle Fullscreen"
-              title="Fullscreen Landscape"
-              className="min-h-[38px] rounded-lg border border-[#9b7333]/70 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] cursor-pointer"
-            >
-              {isFullscreen ? (
-                <Minimize2 className="w-4 h-4 text-[#e2b96c]" />
-              ) : (
-                <Maximize2 className="w-4 h-4 text-[#e2b96c]" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={openHelp}
-              aria-label="Rules and Help"
-              title="Rules"
-              className="min-h-[38px] rounded-lg border border-[#9b7333]/70 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] cursor-pointer"
-            >
-              <HelpCircle className="w-4 h-4 text-[#e2b96c]" />
-            </button>
-          </div>
         </div>
       </aside>
 
@@ -546,14 +557,16 @@ export default function App() {
 
             {/* Portable Offline HTML & PWA Install */}
             <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={handleDownloadHtml}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#9b7333] bg-[#2f170b] hover:bg-[#3f2010] text-xs font-semibold text-[#f6ecda] whitespace-nowrap cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5 text-[#e2b96c]" />
-                <span>Download backgammon.html</span>
-              </button>
+              {!IS_PORTABLE && (
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadHtml()}
+                  className="flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#9b7333] bg-[#2f170b] hover:bg-[#3f2010] text-xs font-semibold text-[#f6ecda] whitespace-nowrap cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#e2b96c]" />
+                  <span>Download backgammon.html</span>
+                </button>
+              )}
 
               {!isInstalled && isInstallable && (
                 <button
@@ -566,7 +579,7 @@ export default function App() {
                 </button>
               )}
 
-              {!isInstalled && !isInstallable && isIOS && (
+              {!IS_PORTABLE && !isInstalled && !isInstallable && isIOS && (
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(true)}
@@ -662,11 +675,14 @@ export default function App() {
                 cube in the left wooden compartment to double the stakes whenever it is centered or
                 on your bottom-left side.
               </li>
-              <li>
-                <strong className="text-[#f6ecda]">Portable Offline File:</strong> Tap{' '}
-                <strong>HTML</strong> on the side rail to download a single standalone{' '}
-                <code>backgammon.html</code> file for offline play on Android.
-              </li>
+              {!IS_PORTABLE && (
+                <li>
+                  <strong className="text-[#f6ecda]">Portable Offline File:</strong> Tap the{' '}
+                  <Download className="inline w-3.5 h-3.5 text-[#e2b96c]" aria-hidden="true" />{' '}
+                  <strong>HTML</strong> button to save the game as one{' '}
+                  <code>backgammon.html</code> file for offline play.
+                </li>
+              )}
             </ul>
             <div className="mt-5 flex justify-center">
               <button
@@ -736,33 +752,6 @@ export default function App() {
               Close
             </button>
           </div>
-        </div>
-      )}
-
-      {/* Portrait Orientation Helper */}
-      {isPortrait && !portraitIgnored && (
-        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#120904]/96 p-6 text-center gap-4">
-          <div className="w-14 h-14 rounded-xl border-2 border-[#d4a656] flex items-center justify-center text-[#e5ba6a] animate-tilt-phone">
-            <Smartphone className="w-7 h-7" />
-          </div>
-          <h2 className="font-display text-xl font-bold text-[#e5ba6a]">Rotate to Landscape</h2>
-          <p className="max-w-xs text-sm text-[#cbb595]">
-            This classic wooden backgammon board is designed for horizontal view.
-          </p>
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            className="min-h-[44px] px-5 py-2.5 rounded-lg border border-[#f3d28c] bg-gradient-to-b from-[#d8a956] to-[#9c6e26] text-sm font-bold text-[#1f0e06] whitespace-nowrap cursor-pointer"
-          >
-            Enter Landscape Fullscreen
-          </button>
-          <button
-            type="button"
-            onClick={() => setPortraitIgnored(true)}
-            className="min-h-[40px] px-4 py-2 rounded-lg border border-[#9b7333] bg-[#2e160b] text-sm font-semibold text-[#f6ecda] whitespace-nowrap cursor-pointer"
-          >
-            Continue Anyway
-          </button>
         </div>
       )}
     </div>

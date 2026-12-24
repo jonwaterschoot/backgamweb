@@ -1,5 +1,23 @@
 @import "tailwindcss";
 
+/* Landscape phones: the full-size control rail needs about 380px of height. */
+@custom-variant short (@media (orientation: landscape) and (max-height: 420px));
+
+/* Bundled latin subsets, also inlined into backgammon.html. */
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Fraunces';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/fraunces/files/fraunces-latin-opsz-normal.woff2') format('woff2');
+}
+
 @layer base {
   html,
   body,
@@ -32,14 +50,4 @@
 
 .btn-attention {
   animation: gentlePulse 1.5s infinite ease-in-out;
-}
-
-@keyframes tiltPhone {
-  0%, 20% { transform: rotate(0deg); }
-  55%, 80% { transform: rotate(-90deg); }
-  100% { transform: rotate(0deg); }
-}
-
-.animate-tilt-phone {
-  animation: tiltPhone 2.1s infinite ease-in-out;
 }

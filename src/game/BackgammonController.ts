@@ -258,8 +258,8 @@ export class BackgammonController {
   computeLayout = () => {
     if (this.destroyed) return;
     const rect = this.container.getBoundingClientRect();
-    const maxW = Math.max(300, rect.width - 10);
-    const maxH = Math.max(200, rect.height - 10);
+    const maxW = Math.max(200, rect.width - 10);
+    const maxH = Math.max(120, rect.height - 10);
     const aspect = 1.56;
 
     let cssW = maxW;

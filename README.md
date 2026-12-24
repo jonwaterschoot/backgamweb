@@ -1,6 +1,6 @@
 # Classic Wooden Backgammon
 
-A horizontal, top-view pseudo-3D classic wooden Backgammon web app built for offline and fullscreen play on Android and desktop browsers against an adjustable computer opponent.
+A top-view pseudo-3D classic wooden Backgammon web app built for offline and fullscreen play on Android and desktop browsers against an adjustable computer opponent.
 
 ## Features
 
@@ -9,7 +9,8 @@ A horizontal, top-view pseudo-3D classic wooden Backgammon web app built for off
 - **Official Backgammon Rules:** Opening roll-off, forced maximum-dice and higher-die rules, bar re-entry priority, automatic closed-out turn skipping without rolling, doubling cube offers and take/drop logic, Gammon/Backgammon detection, and animated auto-complete endings when victory is mathematically decided.
 - **Trial Moves & Confirmation:** Move stones freely with **Undo**, confirm immediately with **Confirm**, or let the optional **4-second auto-confirm** finish your turn.
 - **Synthesized Wooden Audio:** Procedural Web Audio wooden stone clacks, hits, doubling cube slides, and randomized trickling dice rolls with a volume slider and mute toggle (no background music).
-- **Android Fullscreen PWA & Portable HTML Export:** Install directly to your Android home screen as a fullscreen landscape app, or tap **HTML** on the side rail to download a single standalone `backgammon.html` file.
+- **Android Fullscreen PWA & Portable HTML Export:** Install to your Android home screen as a fullscreen app, or tap **HTML** to download the same game as one `backgammon.html` file.
+- **Landscape and Portrait:** Controls sit on the right in landscape and at the bottom in portrait. On short screens they shrink to a compact grid.
 
 ## Hosting on GitHub Pages
 
@@ -25,7 +26,7 @@ This repository includes an automatic deployment workflow at `.github/workflows/
 
 1. Open your GitHub Pages URL in **Chrome** on Android.
 2. Tap **Setup → Install App** (or Chrome's `⋮` menu → **Add to Home screen** → **Install**).
-3. Launch **Backgammon** from your home screen — it opens directly in fullscreen landscape with its wooden board icon and works offline.
+3. Launch **Backgammon** from your home screen — it opens fullscreen, follows your phone's rotation and works offline.
 
 ## Local Development
 
@@ -39,6 +40,8 @@ To create a production build:
 ```bash
 npm run build
 ```
+
+The build also writes `dist/backgammon.html`, the single-file version behind the **HTML** button. `portableHtmlPlugin.ts` makes it from the same code, so there is no second copy to maintain. The button does not work under `npm run dev`.
 
 To build for a custom subpath (such as GitHub Pages):
 
