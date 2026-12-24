@@ -6,7 +6,9 @@ A top-view pseudo-3D classic wooden Backgammon web app built for offline and ful
 
 - **Classic Wooden Board (Pseudo-3D Top View):** Mahogany frame, brass center hinges, recessed maple playfield, inlaid triangular points, lathe-turned ivory and ebony stones, middle bar for knocked-out stones, right bear-off trays, and a left wooden compartment for the doubling cube.
 - **Adjustable Computer Opponent:** Choose between **Easy**, **Medium**, and **Hard** (1-ply expectimax lookahead across reply dice rolls) in **Setup**.
-- **Official Backgammon Rules:** Opening roll-off, forced maximum-dice and higher-die rules, bar re-entry priority, automatic closed-out turn skipping without rolling, doubling cube offers and take/drop logic, Gammon/Backgammon detection, and animated auto-complete endings when victory is mathematically decided.
+- **Computer Speed:** Set the computer's turn to **Slow**, **Normal**, or **Fast** in **Setup**.
+- **Official Backgammon Rules:** Opening roll-off, forced maximum-dice and higher-die rules, bar re-entry priority, automatic closed-out turn skipping without rolling, doubling cube offers and take/drop logic, and Gammon/Backgammon detection.
+- **Auto-finish:** The game offers to roll and play the rest for both sides once the stones can no longer hit each other, and again when the winner is certain. After **Keep Playing**, the **Auto-finish** button stays available before each of your rolls.
 - **Trial Moves & Confirmation:** Move stones freely with **Undo**, confirm immediately with **Confirm**, or let the optional **4-second auto-confirm** finish your turn.
 - **Synthesized Wooden Audio:** Procedural Web Audio wooden stone clacks, hits, doubling cube slides, and randomized trickling dice rolls with a volume slider and mute toggle (no background music).
 - **Android Fullscreen PWA & Portable HTML Export:** Install to your Android home screen as a fullscreen app, or tap **HTML** to download the same game as one `backgammon.html` file.

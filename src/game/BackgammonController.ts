@@ -2,16 +2,18 @@ import { aiShouldAcceptDouble, aiShouldOfferDouble, chooseAITurn } from './ai';
 import {
   applySingleMove,
   calcPips,
+  chooseRaceTurn,
   cloneState,
   createInitialState,
-  getGuaranteedAutoWinner,
+  getDecidedWinner,
   getTargetOptionsForSource,
-  getUniqueEndTurns,
   getValidFirstMoves,
   hasAnyLegalMoveForAnyRoll,
+  isNoContact,
 } from './engine';
 import { soundFX } from './sound';
 import {
+  AiSpeed,
   BLACK,
   BoardState,
   CubeOwner,
@@ -78,7 +80,25 @@ interface StoneAnim {
   start: number;
   dur: number;
   onLand?: () => void;
+  // Point (or bar: 25 WHITE, 0 BLACK) that still counts this stone while it is in the air
+  hideAt?: number;
 }
+
+// Milliseconds
+interface TurnTiming {
+  think: number; // between the dice settling and the first move
+  move: number;
+  gap: number; // between two moves
+  end: number; // between the last move and the next turn
+}
+
+const AI_TIMING: Record<AiSpeed, TurnTiming> = {
+  slow: { think: 1000, move: 1000, gap: 700, end: 1200 },
+  normal: { think: 500, move: 550, gap: 350, end: 600 },
+  fast: { think: 140, move: 280, gap: 140, end: 260 },
+};
+
+const AUTO_FINISH_TIMING: TurnTiming = { think: 0, move: 155, gap: 0, end: 120 };
 
 interface CubeAnim {
   start: number;
@@ -173,6 +193,9 @@ export class BackgammonController {
   private confirmDeadline = 0;
   private winSummary: HudSnapshot['winSummary'] = null;
   private doubleOffer: HudSnapshot['doubleOffer'] = null;
+  private finishOffer: HudSnapshot['finishOffer'] = null;
+  // Highest offer already shown this game: 0 none, 1 open race, 2 decided
+  private finishOfferLevel = 0;
 
   private diceAnim: DiceAnim | null = null;
   private stoneAnims: StoneAnim[] = [];
@@ -986,6 +1009,10 @@ export class BackgammonController {
     for (const to of this.validTargets.combinedByTo.keys()) drawTargetGlow(to, true);
   }
 
+  private countInFlight(player: Player, loc: number): number {
+    return this.stoneAnims.filter((a) => a.player === player && a.hideAt === loc).length;
+  }
+
   private drawScene = (now = performance.now()) => {
     // Clear rafId first so callbacks triggered inside drawScene can schedule frames cleanly!
     this.rafId = null;
@@ -1030,7 +1057,7 @@ export class BackgammonController {
       const val = this.state.board[p];
       if (val === 0) continue;
       const player: Player = val > 0 ? WHITE : BLACK;
-      const count = Math.abs(val);
+      const count = Math.abs(val) - this.countInFlight(player, p);
 
       const isHiddenTop = Boolean(this.drag && this.drag.active && this.drag.from === p);
       const drawCount = isHiddenTop ? count - 1 : count;
@@ -1053,8 +1080,8 @@ export class BackgammonController {
 
     // Knocked-out Checkers on the Middle Bar (both players cleanly in center bar!)
     for (const player of [WHITE, BLACK] as Player[]) {
-      const count = this.state.bar[player];
       const barFrom = player === WHITE ? 25 : 0;
+      const count = this.state.bar[player] - this.countInFlight(player, barFrom);
       const isHiddenTop = Boolean(
         this.drag && this.drag.active && this.drag.from === barFrom && player === WHITE
       );
@@ -1091,6 +1118,8 @@ export class BackgammonController {
       if (rawT >= 1) {
         this.stoneAnims.splice(i, 1);
         keepAnimating = true;
+        // The points were drawn before onLand updates them, so fill this frame
+        this.drawChecker(a.ex, a.ey, a.player);
         if (a.onLand) a.onLand();
         continue;
       }
@@ -1204,6 +1233,8 @@ export class BackgammonController {
           : 0,
       winSummary: this.winSummary,
       doubleOffer: this.doubleOffer,
+      canAutoFinish: this.canAutoFinish(),
+      finishOffer: this.finishOffer,
     });
   }
 
@@ -1228,6 +1259,8 @@ export class BackgammonController {
     this.openingDice = { white: null, black: null };
     this.winSummary = null;
     this.doubleOffer = null;
+    this.finishOffer = null;
+    this.finishOfferLevel = 0;
     this.phase = 'opening';
     this.turn = WHITE;
     this.emitHud();
@@ -1375,7 +1408,7 @@ export class BackgammonController {
   }
 
   beginPlayerRoll() {
-    if (this.phase !== 'waitRoll' || this.turn !== WHITE) return;
+    if (this.phase !== 'waitRoll' || this.turn !== WHITE || this.finishOffer) return;
     soundFX.unlock();
     this.phase = 'rolling';
     this.emitHud();
@@ -1480,12 +1513,6 @@ export class BackgammonController {
     this.confirmDeadline = 0;
     this.callbacks.onConfirmTick(0);
     if (this.checkGameOver()) return;
-
-    const autoWinner = getGuaranteedAutoWinner(this.state);
-    if (autoWinner) {
-      this.startAutoCompleteEnding(autoWinner);
-      return;
-    }
     this.startAITurnPrep();
   }
 
@@ -1526,7 +1553,12 @@ export class BackgammonController {
     }
   }
 
-  private launchHitStone(hitPlayer: Player, fromPoint: number, prevBarCount: number) {
+  private launchHitStone(
+    hitPlayer: Player,
+    fromPoint: number,
+    prevBarCount: number,
+    dur = 250
+  ) {
     const sp = this.getCheckerPos(fromPoint, 0, 1, hitPlayer);
     const ep = this.getCheckerPos('bar', prevBarCount, prevBarCount + 1, hitPlayer);
     this.stoneAnims.push({
@@ -1536,7 +1568,9 @@ export class BackgammonController {
       ex: ep.x,
       ey: ep.y,
       start: performance.now(),
-      dur: 250,
+      dur,
+      // The player's own moves update the bar early, so hiding it there would blink
+      hideAt: hitPlayer === WHITE ? 25 : undefined,
     });
     this.requestDraw();
   }
@@ -1746,54 +1780,60 @@ export class BackgammonController {
         this.schedule(() => this.passTurnToPlayer(), 1150);
         return;
       }
-      this.playAIMovesSequentially(chosen.moves, 0);
-    }, 140);
+      const timing = AI_TIMING[this.settings.aiSpeed];
+      this.playMoves(BLACK, chosen.moves, timing, () => {
+        this.lastBlackDice = this.dice.slice();
+        this.schedule(() => this.passTurnToPlayer(), timing.end);
+      });
+    }, AI_TIMING[this.settings.aiSpeed].think);
   }
 
-  private playAIMovesSequentially(moves: Move[], idx: number) {
+  private playMoves(
+    player: Player,
+    moves: Move[],
+    timing: TurnTiming,
+    onDone: () => void,
+    idx = 0
+  ) {
     if (idx >= moves.length) {
-      this.lastBlackDice = this.dice.slice();
-      if (this.checkGameOver()) return;
-      const autoWinner = getGuaranteedAutoWinner(this.state);
-      if (autoWinner) {
-        this.startAutoCompleteEnding(autoWinner);
-        return;
-      }
-      this.schedule(() => this.passTurnToPlayer(), 260);
+      onDone();
       return;
     }
 
     const m = moves[idx];
-    const srcCnt = m.isEnter ? this.state.bar[BLACK] : Math.abs(this.state.board[m.from]);
+    const opponent = (-player) as Player;
+    const srcCnt = m.isEnter ? this.state.bar[player] : Math.abs(this.state.board[m.from]);
     const startPos = this.getCheckerPos(
       m.isEnter ? 'bar' : m.from,
       Math.max(0, srcCnt - 1),
       srcCnt,
-      BLACK
+      player
     );
-
-    const dstCnt = m.isBearOff ? 0 : Math.max(0, -this.state.board[m.to]);
-    const endPos = this.getCheckerPos(m.isBearOff ? 'off' : m.to, dstCnt, dstCnt + 1, BLACK);
-    const prevWhiteBar = this.state.bar[WHITE];
-
-    this.state = applySingleMove(this.state, BLACK, m);
-    this.markDieUsed(m.die);
-    this.emitHud();
+    const dstCnt = m.isBearOff ? 0 : Math.max(0, this.state.board[m.to] * player);
+    const endPos = this.getCheckerPos(m.isBearOff ? 'off' : m.to, dstCnt, dstCnt + 1, player);
 
     this.stoneAnims.push({
-      player: BLACK,
+      player,
       sx: startPos.x,
       sy: startPos.y,
       ex: endPos.x,
       ey: endPos.y,
       start: performance.now(),
-      dur: 280,
+      dur: timing.move,
+      hideAt: m.from,
       onLand: () => {
+        const prevBar = this.state.bar[opponent];
+        this.state = applySingleMove(this.state, player, m);
+        this.markDieUsed(m.die);
+        this.emitHud();
         soundFX.playClack(m.isHit);
         if (m.isBearOff) soundFX.playBearOff();
-        if (m.isHit) this.launchHitStone(WHITE, m.to, prevWhiteBar);
+        if (m.isHit) this.launchHitStone(opponent, m.to, prevBar, timing.move);
         if (this.checkGameOver()) return;
-        this.schedule(() => this.playAIMovesSequentially(moves, idx + 1), 140);
+        this.schedule(
+          () => this.playMoves(player, moves, timing, onDone, idx + 1),
+          m.isHit ? Math.max(timing.gap, timing.move) : timing.gap
+        );
       },
     });
     this.requestDraw();
@@ -1817,96 +1857,68 @@ export class BackgammonController {
     }
 
     this.phase = 'waitRoll';
+    this.updateFinishOffer();
     this.emitHud();
     this.requestDraw();
-
-    if (this.settings.autoRoll) {
-      this.schedule(() => {
-        if (this.phase === 'waitRoll' && this.turn === WHITE) this.beginPlayerRoll();
-      }, 260);
-    }
+    this.scheduleAutoRoll();
   }
 
-  // ---- Auto-Complete Animated Ending ----
-  private startAutoCompleteEnding(winner: Player) {
+  private scheduleAutoRoll() {
+    if (!this.settings.autoRoll || this.finishOffer) return;
+    this.schedule(() => {
+      if (this.phase === 'waitRoll' && this.turn === WHITE) this.beginPlayerRoll();
+    }, 260);
+  }
+
+  // ---- Auto-Finish ----
+  private canAutoFinish(): boolean {
+    return this.phase === 'waitRoll' && this.turn === WHITE && isNoContact(this.state);
+  }
+
+  // Offers once when the race starts, and once more if the winner becomes certain.
+  private updateFinishOffer() {
+    if (!this.canAutoFinish()) return;
+    const decidedWinner = getDecidedWinner(this.state, WHITE);
+    const level = decidedWinner ? 2 : 1;
+    if (level <= this.finishOfferLevel) return;
+    this.finishOfferLevel = level;
+    this.finishOffer = { decidedWinner };
+  }
+
+  declineAutoFinish() {
+    if (!this.finishOffer) return;
+    this.finishOffer = null;
+    this.emitHud();
+    this.scheduleAutoRoll();
+  }
+
+  startAutoFinish() {
+    if (!this.canAutoFinish()) return;
+    soundFX.unlock();
+    this.finishOffer = null;
     this.phase = 'autoComplete';
-    this.turn = winner;
-    this.dice = [];
-    this.diceUsed = [];
-    this.emitHud();
-    this.requestDraw();
-    this.callbacks.onToast('Victory decided — auto-completing!', 1600);
-    this.schedule(() => this.stepAutoComplete(winner), 550);
+    this.lastBlackDice = [];
+    this.playAutoFinishTurn(WHITE);
   }
 
-  private stepAutoComplete(winner: Player) {
+  private playAutoFinishTurn(player: Player) {
     if (this.phase !== 'autoComplete') return;
-    if (this.state.off[winner] >= 15) {
-      this.checkGameOver();
-      return;
-    }
-
+    this.turn = player;
     const d1 = rollDieVal();
     const d2 = rollDieVal();
-    const pool = d1 === d2 ? [d1, d1, d1, d1] : [d1, d2];
-    this.dice = pool.slice();
-    this.diceUsed = pool.map(() => false);
-
-    const ends = getUniqueEndTurns(this.state, winner, pool);
-    let best = ends[0];
-    let bestSc = -Infinity;
-    for (const e of ends) {
-      const sc = e.state.off[winner] * 200 - calcPips(e.state, winner);
-      if (sc > bestSc) {
-        bestSc = sc;
-        best = e;
-      }
-    }
-
-    soundFX.playDiceRoll(winner === WHITE ? 0.35 : -0.35);
-    this.animateAutoMoves(winner, best.moves, 0);
-  }
-
-  private animateAutoMoves(winner: Player, moves: Move[], idx: number) {
-    if (idx >= moves.length || this.state.off[winner] >= 15) {
-      if (this.state.off[winner] >= 15) {
-        this.checkGameOver();
-      } else {
-        this.schedule(() => this.stepAutoComplete(winner), 120);
-      }
-      return;
-    }
-
-    const m = moves[idx];
-    const srcCnt = m.isEnter ? this.state.bar[winner] : Math.abs(this.state.board[m.from]);
-    const startPos = this.getCheckerPos(
-      m.isEnter ? 'bar' : m.from,
-      Math.max(0, srcCnt - 1),
-      srcCnt,
-      winner
-    );
-    const dstCnt = m.isBearOff ? 0 : Math.abs(this.state.board[m.to]);
-    const endPos = this.getCheckerPos(m.isBearOff ? 'off' : m.to, dstCnt, dstCnt + 1, winner);
-
-    this.state = applySingleMove(this.state, winner, m);
-    this.markDieUsed(m.die);
+    this.dice = d1 === d2 ? [d1, d1, d1, d1] : [d1, d2];
+    this.diceUsed = this.dice.map(() => false);
     this.emitHud();
-
-    this.stoneAnims.push({
-      player: winner,
-      sx: startPos.x,
-      sy: startPos.y,
-      ex: endPos.x,
-      ey: endPos.y,
-      start: performance.now(),
-      dur: 155,
-      onLand: () => {
-        if (m.isBearOff) soundFX.playBearOff();
-        else soundFX.playClack(false);
-        this.animateAutoMoves(winner, moves, idx + 1);
-      },
-    });
     this.requestDraw();
+    soundFX.playDiceRoll(player === WHITE ? 0.35 : -0.35);
+
+    const { moves } = chooseRaceTurn(this.state, player, this.dice);
+    this.playMoves(player, moves, AUTO_FINISH_TIMING, () => {
+      this.schedule(
+        () => this.playAutoFinishTurn((-player) as Player),
+        AUTO_FINISH_TIMING.end
+      );
+    });
   }
 
   private endGameByDrop(winner: Player) {

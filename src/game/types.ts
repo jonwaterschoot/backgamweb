@@ -5,6 +5,8 @@ export type Player = typeof WHITE | typeof BLACK;
 export type CubeOwner = 0 | Player;
 export type Difficulty = 'easy' | 'medium' | 'hard';
 
+export type AiSpeed = 'slow' | 'normal' | 'fast';
+
 export type GamePhase =
   | 'opening'
   | 'waitRoll'
@@ -44,6 +46,7 @@ export interface EndTurnCandidate {
 
 export interface GameSettings {
   level: Difficulty;
+  aiSpeed: AiSpeed;
   useCube: boolean;
   trialConfirm: boolean;
   autoConfirm: boolean;
@@ -70,5 +73,9 @@ export interface HudSnapshot {
   } | null;
   doubleOffer: {
     nextValue: number;
+  } | null;
+  canAutoFinish: boolean;
+  finishOffer: {
+    decidedWinner: Player | 0; // 0 = race still open
   } | null;
 }

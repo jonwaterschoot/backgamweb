@@ -3,6 +3,7 @@ import {
   Check,
   Dices,
   Download,
+  FastForward,
   HelpCircle,
   Maximize2,
   Minimize2,
@@ -16,13 +17,14 @@ import {
 import { BackgammonController } from './game/BackgammonController';
 import { downloadPortableHtml, IS_PORTABLE } from './game/downloadPortable';
 import { soundFX } from './game/sound';
-import { Difficulty, GameSettings, HudSnapshot, WHITE } from './game/types';
+import { AiSpeed, Difficulty, GameSettings, HudSnapshot, WHITE } from './game/types';
 import { usePWAInstall } from './hooks/usePWAInstall';
 
 const STORAGE_KEY = 'wooden_backgammon_settings_v1';
 
 const DEFAULT_SETTINGS: GameSettings = {
   level: 'medium',
+  aiSpeed: 'normal',
   useCube: true,
   trialConfirm: true,
   autoConfirm: true,
@@ -44,6 +46,10 @@ function loadSettings(): GameSettings {
         parsed.level === 'easy' || parsed.level === 'medium' || parsed.level === 'hard'
           ? parsed.level
           : 'medium',
+      aiSpeed:
+        parsed.aiSpeed === 'slow' || parsed.aiSpeed === 'normal' || parsed.aiSpeed === 'fast'
+          ? parsed.aiSpeed
+          : 'normal',
       volume:
         typeof parsed.volume === 'number' && parsed.volume >= 0 && parsed.volume <= 1
           ? parsed.volume
@@ -75,6 +81,8 @@ export default function App() {
     confirmRemainingMs: 0,
     winSummary: null,
     doubleOffer: null,
+    canAutoFinish: false,
+    finishOffer: null,
   });
 
   const [confirmRemMs, setConfirmRemMs] = useState(0);
@@ -156,7 +164,7 @@ export default function App() {
   // Keyboard shortcuts for desktop play
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (settingsOpen || helpOpen || hud.doubleOffer) return;
+      if (settingsOpen || helpOpen || hud.doubleOffer || hud.finishOffer) return;
       if (e.code === 'Space') {
         e.preventDefault();
         if (hud.phase === 'waitRoll' && hud.turn === WHITE) {
@@ -172,7 +180,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, helpOpen, hud.phase, hud.turn, hud.canUndo, hud.doubleOffer]);
+  }, [settingsOpen, helpOpen, hud.phase, hud.turn, hud.canUndo, hud.doubleOffer, hud.finishOffer]);
 
   const toggleFullscreen = async () => {
     soundFX.unlock();
@@ -387,6 +395,18 @@ export default function App() {
             IS_PORTABLE ? 'portrait:grid-cols-4' : 'portrait:grid-cols-5'
           } gap-1.5 w-full max-w-xl min-h-0 overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none]`}
         >
+          {hud.canAutoFinish && (
+            <button
+              type="button"
+              onClick={() => controllerRef.current?.startAutoFinish()}
+              title="Play the rest for both sides"
+              className={`${UTILITY_BTN} col-span-2 portrait:col-span-full short:flex-row short:gap-1.5`}
+            >
+              <FastForward className="w-4 h-4 shrink-0 text-[#e2b96c]" />
+              <span>Auto-finish</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={openSettings}
@@ -473,27 +493,18 @@ export default function App() {
               Game Setup
             </h2>
 
-            <div className="mb-3">
-              <div className="text-xs font-medium text-[#cbb595] text-center mb-2">
-                Computer Difficulty
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {(['easy', 'medium', 'hard'] as Difficulty[]).map((lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    onClick={() => setSettings((s) => ({ ...s, level: lvl }))}
-                    className={`min-h-[40px] rounded-lg border text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      settings.level === lvl
-                        ? 'bg-gradient-to-b from-[#d8a956] to-[#9c6e26] text-[#1f0e06] border-[#f3d28c]'
-                        : 'bg-black/30 text-[#cbb595] border-[#5c341d] hover:text-[#f6ecda]'
-                    }`}
-                  >
-                    {lvl.charAt(0).toUpperCase() + lvl.slice(1)}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <SettingChoiceRow
+              label="Computer Difficulty"
+              options={['easy', 'medium', 'hard'] as Difficulty[]}
+              value={settings.level}
+              onChange={(level) => setSettings((s) => ({ ...s, level }))}
+            />
+            <SettingChoiceRow
+              label="Computer Speed"
+              options={['slow', 'normal', 'fast'] as AiSpeed[]}
+              value={settings.aiSpeed}
+              onChange={(aiSpeed) => setSettings((s) => ({ ...s, aiSpeed }))}
+            />
 
             <div className="divide-y divide-white/10 text-sm">
               <SettingToggleRow
@@ -642,6 +653,50 @@ export default function App() {
         </div>
       )}
 
+      {/* Auto-Finish Offer: light backdrop so the computer's last move stays visible */}
+      {hud.finishOffer && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/40 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="finish-offer-title"
+            className="w-full max-w-sm rounded-2xl border border-[#b5873e] bg-gradient-to-b from-[#3b1e10] to-[#231007] p-6 text-center shadow-2xl"
+          >
+            <h2
+              id="finish-offer-title"
+              className="font-display text-xl font-bold text-[#e5ba6a] mb-2"
+            >
+              {hud.finishOffer.decidedWinner === 0
+                ? 'Only the race is left'
+                : hud.finishOffer.decidedWinner === WHITE
+                  ? 'You cannot lose anymore'
+                  : 'You cannot win anymore'}
+            </h2>
+            <p className="text-sm text-[#e6d7be] mb-5">
+              {hud.finishOffer.decidedWinner === 0
+                ? 'The stones have passed each other. Roll and play the rest automatically for both sides?'
+                : 'No dice can change the winner. Roll and play the rest automatically for both sides?'}
+            </p>
+            <div className="flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => controllerRef.current?.startAutoFinish()}
+                className="min-h-[42px] px-5 py-2 rounded-lg border border-[#f3d28c] bg-gradient-to-b from-[#d8a956] to-[#9c6e26] text-sm font-bold text-[#1f0e06] whitespace-nowrap cursor-pointer"
+              >
+                Auto-finish
+              </button>
+              <button
+                type="button"
+                onClick={() => controllerRef.current?.declineAutoFinish()}
+                className="min-h-[42px] px-5 py-2 rounded-lg border border-[#9b7333] bg-gradient-to-b from-[#4b2816] to-[#31180b] text-sm font-semibold text-[#f6ecda] whitespace-nowrap cursor-pointer"
+              >
+                Keep Playing
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Rules Modal */}
       {helpOpen && (
         <div
@@ -674,6 +729,10 @@ export default function App() {
                 <strong className="text-[#f6ecda]">Doubling Cube:</strong> Before rolling, tap the
                 cube in the left wooden compartment to double the stakes whenever it is centered or
                 on your bottom-left side.
+              </li>
+              <li>
+                <strong className="text-[#f6ecda]">Auto-finish:</strong> Once the stones can no
+                longer hit each other, you can let the game roll and play the rest for both sides.
               </li>
               {!IS_PORTABLE && (
                 <li>
@@ -754,6 +813,43 @@ export default function App() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+interface SettingChoiceRowProps<T extends string> {
+  label: string;
+  options: T[];
+  value: T;
+  onChange: (next: T) => void;
+}
+
+function SettingChoiceRow<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: SettingChoiceRowProps<T>) {
+  return (
+    <div className="mb-3" role="group" aria-label={label}>
+      <div className="text-xs font-medium text-[#cbb595] text-center mb-2">{label}</div>
+      <div className="grid grid-cols-3 gap-2">
+        {options.map((opt) => (
+          <button
+            key={opt}
+            type="button"
+            aria-pressed={value === opt}
+            onClick={() => onChange(opt)}
+            className={`min-h-[40px] rounded-lg border text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              value === opt
+                ? 'bg-gradient-to-b from-[#d8a956] to-[#9c6e26] text-[#1f0e06] border-[#f3d28c]'
+                : 'bg-black/30 text-[#cbb595] border-[#5c341d] hover:text-[#f6ecda]'
+            }`}
+          >
+            {opt.charAt(0).toUpperCase() + opt.slice(1)}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

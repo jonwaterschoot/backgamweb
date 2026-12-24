@@ -330,7 +330,7 @@ export function hasAnyLegalMoveForAnyRoll(s: BoardState, player: Player): boolea
   return false;
 }
 
-// ---- Deterministic Auto-Complete Detection ----
+// ---- Race & Auto-Finish ----
 export function isNoContact(s: BoardState): boolean {
   if (s.bar[WHITE] > 0 || s.bar[BLACK] > 0) return false;
   let maxWhite = 0;
@@ -349,60 +349,46 @@ function bestCaseTurns(s: BoardState, player: Player): number {
   return Math.max(Math.ceil(remStones / 4), Math.ceil(pips / 24));
 }
 
+// Turn choice once contact is over: bear off first, then bring outside stones home.
+export function chooseRaceTurn(
+  s: BoardState,
+  player: Player,
+  dicePool: number[]
+): EndTurnCandidate {
+  const ends = getUniqueEndTurns(s, player, dicePool);
+  let best = ends[0];
+  let bestScore = -Infinity;
+  for (const e of ends) {
+    let outside = 0;
+    for (let p = 1; p <= 24; p++) {
+      const cnt = e.state.board[p] * player;
+      const dist = player === WHITE ? p : 25 - p;
+      if (cnt > 0 && dist > 6) outside += cnt * (dist - 6);
+    }
+    const sc = e.state.off[player] * 1000 - calcPips(e.state, player) - outside;
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = e;
+    }
+  }
+  return best;
+}
+
 function worstCaseTurns(s: BoardState, player: Player): number {
-  let cur = cloneState(s);
+  let cur = s;
   let turns = 0;
   while (cur.off[player] < 15 && turns < 30) {
-    const ends = getUniqueEndTurns(cur, player, [2, 1]);
-    let best = ends[0];
-    let bestScore = -Infinity;
-    for (const e of ends) {
-      const sc = e.state.off[player] * 100 - calcPips(e.state, player);
-      if (sc > bestScore) {
-        bestScore = sc;
-        best = e;
-      }
-    }
-    cur = best.state;
+    cur = chooseRaceTurn(cur, player, [2, 1]).state;
     turns++;
   }
   return turns;
 }
 
-function bestCaseTurnsToFirstOff(s: BoardState, player: Player): number {
-  if (s.off[player] > 0) return 0;
-  if (canBearOff(s, player)) return 1;
-  let maxDist = 0;
-  for (let p = 1; p <= 24; p++) {
-    if (player === WHITE && s.board[p] > 0 && p > 6) {
-      if (p - 6 > maxDist) maxDist = p - 6;
-    } else if (player === BLACK && s.board[p] < 0 && p < 19) {
-      if (19 - p > maxDist) maxDist = 19 - p;
-    }
-  }
-  return Math.max(1, Math.ceil(maxDist / 24));
-}
-
-export function getGuaranteedAutoWinner(s: BoardState): Player | 0 {
+// The player who wins whatever the dice show, with `next` about to roll. 0 if still open.
+export function getDecidedWinner(s: BoardState, next: Player): Player | 0 {
   if (!isNoContact(s)) return 0;
-
-  const wWorst = worstCaseTurns(s, WHITE);
-  const bBest = bestCaseTurns(s, BLACK);
-  if (
-    wWorst + 1 <= bBest &&
-    (s.off[BLACK] > 0 || wWorst + 1 <= bestCaseTurnsToFirstOff(s, BLACK))
-  ) {
-    return WHITE;
-  }
-
-  const bWorst = worstCaseTurns(s, BLACK);
-  const wBest = bestCaseTurns(s, WHITE);
-  if (
-    bWorst + 1 <= wBest &&
-    (s.off[WHITE] > 0 || bWorst + 1 <= bestCaseTurnsToFirstOff(s, WHITE))
-  ) {
-    return BLACK;
-  }
-
+  const other = (-next) as Player;
+  if (worstCaseTurns(s, next) <= bestCaseTurns(s, other)) return next;
+  if (worstCaseTurns(s, other) < bestCaseTurns(s, next)) return other;
   return 0;
 }
