@@ -1,0 +1,6 @@
+{
+  "name": "Classic Wooden Backgammon",
+  "description": "Classic horizontal wooden backgammon game against an adjustable computer opponent with doubling cube, trial moves, realistic wooden sounds, and portable offline HTML export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
