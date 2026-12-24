@@ -45,3 +45,8 @@ To build for a custom subpath (such as GitHub Pages):
 ```bash
 VITE_BASE_PATH="/your-repo-name/" npm run build
 ```
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
+
