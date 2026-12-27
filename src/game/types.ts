@@ -7,6 +7,8 @@ export type Difficulty = 'easy' | 'medium' | 'hard';
 
 export type AiSpeed = 'slow' | 'normal' | 'fast';
 
+export const AUTO_FINISH_MAX_SPEED = 8;
+
 export type GamePhase =
   | 'opening'
   | 'waitRoll'
@@ -47,6 +49,7 @@ export interface EndTurnCandidate {
 export interface GameSettings {
   level: Difficulty;
   aiSpeed: AiSpeed;
+  autoFinishSpeed: number; // 1..AUTO_FINISH_MAX_SPEED, 1 = the computer's Normal tempo
   useCube: boolean;
   trialConfirm: boolean;
   autoConfirm: boolean;

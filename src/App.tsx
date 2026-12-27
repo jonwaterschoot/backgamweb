@@ -17,7 +17,14 @@ import {
 import { BackgammonController } from './game/BackgammonController';
 import { downloadPortableHtml, IS_PORTABLE } from './game/downloadPortable';
 import { soundFX } from './game/sound';
-import { AiSpeed, Difficulty, GameSettings, HudSnapshot, WHITE } from './game/types';
+import {
+  AiSpeed,
+  AUTO_FINISH_MAX_SPEED,
+  Difficulty,
+  GameSettings,
+  HudSnapshot,
+  WHITE,
+} from './game/types';
 import { usePWAInstall } from './hooks/usePWAInstall';
 
 const STORAGE_KEY = 'wooden_backgammon_settings_v1';
@@ -25,6 +32,7 @@ const STORAGE_KEY = 'wooden_backgammon_settings_v1';
 const DEFAULT_SETTINGS: GameSettings = {
   level: 'medium',
   aiSpeed: 'normal',
+  autoFinishSpeed: 1,
   useCube: true,
   trialConfirm: true,
   autoConfirm: true,
@@ -50,6 +58,12 @@ function loadSettings(): GameSettings {
         parsed.aiSpeed === 'slow' || parsed.aiSpeed === 'normal' || parsed.aiSpeed === 'fast'
           ? parsed.aiSpeed
           : 'normal',
+      autoFinishSpeed:
+        typeof parsed.autoFinishSpeed === 'number' &&
+        parsed.autoFinishSpeed >= 1 &&
+        parsed.autoFinishSpeed <= AUTO_FINISH_MAX_SPEED
+          ? parsed.autoFinishSpeed
+          : 1,
       volume:
         typeof parsed.volume === 'number' && parsed.volume >= 0 && parsed.volume <= 1
           ? parsed.volume
@@ -61,7 +75,7 @@ function loadSettings(): GameSettings {
 }
 
 const UTILITY_BTN =
-  'min-h-[40px] sm:min-h-[42px] short:min-h-[36px] portrait:min-h-[46px] px-1 py-1 rounded-lg border border-[#9b7333]/75 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] text-[10.5px] sm:text-xs font-semibold flex flex-col items-center justify-center gap-0.5 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer';
+  'min-h-[40px] sm:min-h-[42px] short:min-h-[36px] portrait:min-h-[46px] px-1 max-sm:short:px-0 py-1 rounded-lg border border-[#9b7333]/75 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] text-[10.5px] sm:text-xs font-semibold flex flex-col items-center justify-center gap-0.5 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer';
 
 export default function App() {
   const boardAreaRef = useRef<HTMLDivElement | null>(null);
@@ -256,6 +270,7 @@ export default function App() {
   const canRoll = hud.phase === 'waitRoll' && hud.turn === WHITE;
   const isConfirmMode = hud.phase === 'confirmTurn';
   const isReplayMode = hud.phase === 'gameOver';
+  const isAutoFinishing = hud.phase === 'autoComplete';
   const mainDisabled = !canRoll && !isConfirmMode && !isReplayMode;
 
   const turnText =
@@ -336,57 +351,73 @@ export default function App() {
             )}
           </div>
 
-          {/* Primary Action: Roll / Confirm (4s) / Replay */}
-          <button
-            type="button"
-            onClick={handleMainAction}
-            disabled={mainDisabled}
-            className={`relative overflow-hidden w-full min-h-[44px] sm:min-h-[48px] short:min-h-[42px] portrait:min-h-[52px] px-1.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-bold flex flex-col short:flex-row items-center justify-center gap-0.5 short:gap-1.5 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer disabled:opacity-35 disabled:cursor-default ${
-              isReplayMode
-                ? 'bg-gradient-to-b from-[#e0b35e] to-[#a57120] text-[#1c0c04] border-[#ffe3a3] btn-attention'
-                : isConfirmMode
-                  ? 'bg-gradient-to-b from-[#4da85c] to-[#2b7438] text-white border-[#9be8a6] btn-attention'
-                  : canRoll
-                    ? 'bg-gradient-to-b from-[#d8a956] to-[#9c6e26] text-[#1f0e06] border-[#f3d28c] btn-attention'
-                    : 'bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] border-[#9b7333]'
-            }`}
-          >
-            {isReplayMode ? (
-              <>
-                <RotateCcw className="w-4 h-4 shrink-0" />
-                <span>Replay</span>
-              </>
-            ) : isConfirmMode ? (
-              <>
-                <Check className="w-4 h-4 shrink-0" />
-                <span className="tabular-nums">
-                  {settings.autoConfirm && confirmSecs > 0 ? `OK (${confirmSecs}s)` : 'Confirm'}
-                </span>
-              </>
-            ) : (
-              <>
-                <Dices className="w-4 h-4 shrink-0" />
-                <span>Roll</span>
-              </>
-            )}
-            {isConfirmMode && settings.autoConfirm && (
-              <div
-                className="absolute left-0 bottom-0 h-[3px] bg-white/90 pointer-events-none"
-                style={{ width: `${confirmProgressPct}%` }}
+          {isAutoFinishing ? (
+            <label className="w-full portrait:col-span-2 min-h-[60px] px-1.5 py-1.5 rounded-lg border border-[#9b7333] bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[11px] sm:text-xs font-semibold text-[#f6ecda] flex flex-col items-center justify-center gap-1.5">
+              <span className="flex items-center gap-1 tabular-nums whitespace-nowrap">
+                <FastForward className="hidden md:block portrait:block w-3.5 h-3.5 shrink-0 text-[#e2b96c]" />
+                Speed {settings.autoFinishSpeed}×
+              </span>
+              <AutoFinishSpeedSlider
+                value={settings.autoFinishSpeed}
+                onChange={(autoFinishSpeed) => setSettings((s) => ({ ...s, autoFinishSpeed }))}
+                className="w-full"
               />
-            )}
-          </button>
+            </label>
+          ) : (
+            <>
+              {/* Primary Action: Roll / Confirm (4s) / Replay */}
+              <button
+                type="button"
+                onClick={handleMainAction}
+                disabled={mainDisabled}
+                className={`relative overflow-hidden w-full min-h-[44px] sm:min-h-[48px] short:min-h-[42px] portrait:min-h-[52px] px-1.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-bold flex flex-col short:flex-row items-center justify-center gap-0.5 short:gap-1.5 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer disabled:opacity-35 disabled:cursor-default ${
+                  isReplayMode
+                    ? 'bg-gradient-to-b from-[#e0b35e] to-[#a57120] text-[#1c0c04] border-[#ffe3a3] btn-attention'
+                    : isConfirmMode
+                      ? 'bg-gradient-to-b from-[#4da85c] to-[#2b7438] text-white border-[#9be8a6] btn-attention'
+                      : canRoll
+                        ? 'bg-gradient-to-b from-[#d8a956] to-[#9c6e26] text-[#1f0e06] border-[#f3d28c] btn-attention'
+                        : 'bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] border-[#9b7333]'
+                }`}
+              >
+                {isReplayMode ? (
+                  <>
+                    <RotateCcw className="w-4 h-4 shrink-0" />
+                    <span>Replay</span>
+                  </>
+                ) : isConfirmMode ? (
+                  <>
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span className="tabular-nums">
+                      {settings.autoConfirm && confirmSecs > 0 ? `OK (${confirmSecs}s)` : 'Confirm'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Dices className="w-4 h-4 shrink-0" />
+                    <span>Roll</span>
+                  </>
+                )}
+                {isConfirmMode && settings.autoConfirm && (
+                  <div
+                    className="absolute left-0 bottom-0 h-[3px] bg-white/90 pointer-events-none"
+                    style={{ width: `${confirmProgressPct}%` }}
+                  />
+                )}
+              </button>
 
-          {/* Undo Trial Move */}
-          <button
-            type="button"
-            onClick={() => controllerRef.current?.undoLastStep()}
-            disabled={!hud.canUndo}
-            className="w-full min-h-[40px] sm:min-h-[44px] short:min-h-[38px] portrait:min-h-[52px] px-1.5 py-1.5 rounded-lg border border-[#9b7333]/80 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] text-[11px] sm:text-xs font-semibold flex flex-col short:flex-row items-center justify-center gap-0.5 short:gap-1.5 shadow-sm transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer disabled:opacity-35 disabled:cursor-default"
-          >
-            <Undo2 className="w-4 h-4 shrink-0" />
-            <span>Undo</span>
-          </button>
+              {/* Undo Trial Move */}
+              <button
+                type="button"
+                onClick={() => controllerRef.current?.undoLastStep()}
+                disabled={!hud.canUndo}
+                className="w-full min-h-[40px] sm:min-h-[44px] short:min-h-[38px] portrait:min-h-[52px] px-1.5 py-1.5 rounded-lg border border-[#9b7333]/80 bg-gradient-to-b from-[#4b2816] to-[#31180b] text-[#f6ecda] text-[11px] sm:text-xs font-semibold flex flex-col short:flex-row items-center justify-center gap-0.5 short:gap-1.5 shadow-sm transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffd56b] whitespace-nowrap cursor-pointer disabled:opacity-35 disabled:cursor-default"
+              >
+                <Undo2 className="w-4 h-4 shrink-0" />
+                <span>Undo</span>
+              </button>
+            </>
+          )}
         </div>
 
         {/* Utility Controls: compact grid on short screens, scrolls if it still cannot fit */}
@@ -402,7 +433,7 @@ export default function App() {
               title="Play the rest for both sides"
               className={`${UTILITY_BTN} col-span-2 portrait:col-span-full short:flex-row short:gap-1.5`}
             >
-              <FastForward className="w-4 h-4 shrink-0 text-[#e2b96c]" />
+              <FastForward className="w-4 h-4 shrink-0 text-[#e2b96c] short:hidden" />
               <span>Auto-finish</span>
             </button>
           )}
@@ -414,7 +445,7 @@ export default function App() {
             title="Setup"
             className={`${UTILITY_BTN} col-span-2 portrait:col-span-1 short:flex-row short:gap-1.5`}
           >
-            <Settings className="w-4 h-4 shrink-0 text-[#e2b96c]" />
+            <Settings className="w-4 h-4 shrink-0 text-[#e2b96c] max-sm:short:hidden" />
             <span>{levelTitle}</span>
           </button>
 
@@ -436,7 +467,7 @@ export default function App() {
             ) : (
               <VolumeX className="w-4 h-4 shrink-0 text-[#a58c6c]" />
             )}
-            <span className={IS_PORTABLE ? '' : 'short:hidden'}>Sound</span>
+            <span className={IS_PORTABLE ? 'max-sm:short:hidden' : 'short:hidden'}>Sound</span>
           </button>
 
           {!IS_PORTABLE && (
@@ -532,6 +563,20 @@ export default function App() {
                 checked={settings.showPips}
                 onToggle={() => setSettings((s) => ({ ...s, showPips: !s.showPips }))}
               />
+
+              <div className="flex items-center justify-between py-2.5 gap-3">
+                <span className="text-[#f2e5ce]">Auto-finish speed</span>
+                <div className="flex items-center gap-2.5">
+                  <AutoFinishSpeedSlider
+                    value={settings.autoFinishSpeed}
+                    onChange={(autoFinishSpeed) => setSettings((s) => ({ ...s, autoFinishSpeed }))}
+                    className="w-28"
+                  />
+                  <span className="w-9 text-right text-xs font-semibold text-[#cbb595] tabular-nums">
+                    {settings.autoFinishSpeed}×
+                  </span>
+                </div>
+              </div>
 
               {/* Master Volume Slider */}
               <div className="flex items-center justify-between py-2.5 gap-3">
@@ -732,7 +777,8 @@ export default function App() {
               </li>
               <li>
                 <strong className="text-[#f6ecda]">Auto-finish:</strong> Once the stones can no
-                longer hit each other, you can let the game roll and play the rest for both sides.
+                longer hit each other, you can let the game roll and play the rest for both sides. Drag
+                the <strong>Speed</strong> slider to go faster.
               </li>
               {!IS_PORTABLE && (
                 <li>
@@ -814,6 +860,28 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+interface AutoFinishSpeedSliderProps {
+  value: number;
+  onChange: (next: number) => void;
+  className: string;
+}
+
+function AutoFinishSpeedSlider({ value, onChange, className }: AutoFinishSpeedSliderProps) {
+  return (
+    <input
+      type="range"
+      min={1}
+      max={AUTO_FINISH_MAX_SPEED}
+      step={1}
+      value={value}
+      onChange={(e) => onChange(Number(e.target.value))}
+      aria-label="Auto-finish speed"
+      aria-valuetext={`${value}×`}
+      className={`${className} min-w-0 h-6 accent-[#d4a656] cursor-pointer`}
+    />
   );
 }
 
