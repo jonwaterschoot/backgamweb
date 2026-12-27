@@ -98,7 +98,7 @@ const AI_TIMING: Record<AiSpeed, TurnTiming> = {
   fast: { think: 140, move: 280, gap: 140, end: 260 },
 };
 
-const AUTO_FINISH_TIMING: TurnTiming = { think: 0, move: 155, gap: 0, end: 120 };
+const DICE_ROLL_MS = 540;
 
 interface CubeAnim {
   start: number;
@@ -1268,15 +1268,47 @@ export class BackgammonController {
     this.runOpeningRoll();
   }
 
-  private animateDiceRoll(items: DiceAnimItem[], panCenter: number, onDone: () => void) {
+  private animateDiceRoll(
+    items: DiceAnimItem[],
+    panCenter: number,
+    onDone: () => void,
+    dur = DICE_ROLL_MS
+  ) {
     soundFX.playDiceRoll(panCenter);
     this.diceAnim = {
       start: performance.now(),
-      dur: 540,
+      dur,
       items,
       onDone,
     };
     this.requestDraw();
+  }
+
+  private rollTurnDice(player: Player, onDone: () => void, dur = DICE_ROLL_MS) {
+    const d1 = rollDieVal();
+    const d2 = rollDieVal();
+    this.dice = d1 === d2 ? [d1, d1, d1, d1] : [d1, d2];
+    this.diceUsed = this.dice.map(() => false);
+
+    const m = this.metrics!;
+    const dl = this.getDiceLayout(player);
+    const count = this.dice.length;
+    const step = count === 4 ? dl.size * 1.15 : dl.gap;
+    const startX = dl.centerX - ((count - 1) * step) / 2;
+
+    const items: DiceAnimItem[] = this.dice.map((val, i) => ({
+      val,
+      owner: player,
+      size: dl.size * (count === 4 ? 0.9 : 1),
+      sx: m.barX + m.barW / 2 + 25 * player,
+      sy: dl.cy + (i % 2 === 0 ? -50 : 50),
+      ex: startX + i * step,
+      ey: dl.cy,
+      sa: (i % 2 === 0 ? -2.1 : 2.1) * player,
+      ea: (Math.random() - 0.5) * 0.16,
+      seed: i * 3 + 1,
+    }));
+    this.animateDiceRoll(items, 0.35 * player, onDone, dur);
   }
 
   private runOpeningRoll() {
@@ -1413,34 +1445,8 @@ export class BackgammonController {
     this.phase = 'rolling';
     this.emitHud();
 
-    const d1 = rollDieVal();
-    const d2 = rollDieVal();
-    this.dice = d1 === d2 ? [d1, d1, d1, d1] : [d1, d2];
-    this.diceUsed = this.dice.map(() => false);
     this.history = [];
-
-    const m = this.metrics!;
-    const dl = this.getDiceLayout(WHITE);
-    const count = this.dice.length;
-    const step = count === 4 ? dl.size * 1.15 : dl.gap;
-    const startX = dl.centerX - ((count - 1) * step) / 2;
-
-    const items: DiceAnimItem[] = this.dice.map((val, i) => ({
-      val,
-      owner: WHITE,
-      size: dl.size * (count === 4 ? 0.9 : 1),
-      sx: m.barX + m.barW / 2 + 25,
-      sy: dl.cy + (i % 2 === 0 ? -50 : 50),
-      ex: startX + i * step,
-      ey: dl.cy,
-      sa: i % 2 === 0 ? -2.2 : 2.1,
-      ea: (Math.random() - 0.5) * 0.16,
-      seed: i * 3 + 1,
-    }));
-
-    this.animateDiceRoll(items, 0.35, () => {
-      this.beginPlayerMovePhase();
-    });
+    this.rollTurnDice(WHITE, () => this.beginPlayerMovePhase());
   }
 
   private getRemainingDice(): number[] {
@@ -1737,33 +1743,7 @@ export class BackgammonController {
     this.phase = 'rolling';
     this.emitHud();
 
-    const d1 = rollDieVal();
-    const d2 = rollDieVal();
-    this.dice = d1 === d2 ? [d1, d1, d1, d1] : [d1, d2];
-    this.diceUsed = this.dice.map(() => false);
-
-    const m = this.metrics!;
-    const dl = this.getDiceLayout(BLACK);
-    const count = this.dice.length;
-    const step = count === 4 ? dl.size * 1.15 : dl.gap;
-    const startX = dl.centerX - ((count - 1) * step) / 2;
-
-    const items: DiceAnimItem[] = this.dice.map((val, i) => ({
-      val,
-      owner: BLACK,
-      size: dl.size * (count === 4 ? 0.9 : 1),
-      sx: m.barX + m.barW / 2 - 25,
-      sy: dl.cy + (i % 2 === 0 ? -50 : 50),
-      ex: startX + i * step,
-      ey: dl.cy,
-      sa: i % 2 === 0 ? 2.1 : -2.1,
-      ea: (Math.random() - 0.5) * 0.16,
-      seed: i * 2 + 2,
-    }));
-
-    this.animateDiceRoll(items, -0.35, () => {
-      this.beginAITurn();
-    });
+    this.rollTurnDice(BLACK, () => this.beginAITurn());
   }
 
   private beginAITurn() {
@@ -1780,10 +1760,10 @@ export class BackgammonController {
         this.schedule(() => this.passTurnToPlayer(), 1150);
         return;
       }
-      const timing = AI_TIMING[this.settings.aiSpeed];
+      const timing = () => AI_TIMING[this.settings.aiSpeed];
       this.playMoves(BLACK, chosen.moves, timing, () => {
         this.lastBlackDice = this.dice.slice();
-        this.schedule(() => this.passTurnToPlayer(), timing.end);
+        this.schedule(() => this.passTurnToPlayer(), timing().end);
       });
     }, AI_TIMING[this.settings.aiSpeed].think);
   }
@@ -1791,7 +1771,7 @@ export class BackgammonController {
   private playMoves(
     player: Player,
     moves: Move[],
-    timing: TurnTiming,
+    timing: () => TurnTiming, // read per move, so speed changes apply mid-turn
     onDone: () => void,
     idx = 0
   ) {
@@ -1819,7 +1799,7 @@ export class BackgammonController {
       ex: endPos.x,
       ey: endPos.y,
       start: performance.now(),
-      dur: timing.move,
+      dur: timing().move,
       hideAt: m.from,
       onLand: () => {
         const prevBar = this.state.bar[opponent];
@@ -1828,11 +1808,12 @@ export class BackgammonController {
         this.emitHud();
         soundFX.playClack(m.isHit);
         if (m.isBearOff) soundFX.playBearOff();
-        if (m.isHit) this.launchHitStone(opponent, m.to, prevBar, timing.move);
+        const { move, gap } = timing();
+        if (m.isHit) this.launchHitStone(opponent, m.to, prevBar, move);
         if (this.checkGameOver()) return;
         this.schedule(
           () => this.playMoves(player, moves, timing, onDone, idx + 1),
-          m.isHit ? Math.max(timing.gap, timing.move) : timing.gap
+          m.isHit ? Math.max(gap, move) : gap
         );
       },
     });
@@ -1901,24 +1882,33 @@ export class BackgammonController {
     this.playAutoFinishTurn(WHITE);
   }
 
+  // The computer's Normal tempo, divided by the auto-finish speed.
+  private autoFinishTiming = (): TurnTiming => {
+    const { think, move, gap, end } = AI_TIMING.normal;
+    const speed = this.settings.autoFinishSpeed;
+    return { think: think / speed, move: move / speed, gap: gap / speed, end: end / speed };
+  };
+
   private playAutoFinishTurn(player: Player) {
     if (this.phase !== 'autoComplete') return;
     this.turn = player;
-    const d1 = rollDieVal();
-    const d2 = rollDieVal();
-    this.dice = d1 === d2 ? [d1, d1, d1, d1] : [d1, d2];
-    this.diceUsed = this.dice.map(() => false);
+    this.rollTurnDice(
+      player,
+      () => {
+        this.requestDraw();
+        this.schedule(() => {
+          const { moves } = chooseRaceTurn(this.state, player, this.dice);
+          this.playMoves(player, moves, this.autoFinishTiming, () => {
+            this.schedule(
+              () => this.playAutoFinishTurn((-player) as Player),
+              this.autoFinishTiming().end
+            );
+          });
+        }, this.autoFinishTiming().think);
+      },
+      DICE_ROLL_MS / this.settings.autoFinishSpeed
+    );
     this.emitHud();
-    this.requestDraw();
-    soundFX.playDiceRoll(player === WHITE ? 0.35 : -0.35);
-
-    const { moves } = chooseRaceTurn(this.state, player, this.dice);
-    this.playMoves(player, moves, AUTO_FINISH_TIMING, () => {
-      this.schedule(
-        () => this.playAutoFinishTurn((-player) as Player),
-        AUTO_FINISH_TIMING.end
-      );
-    });
   }
 
   private endGameByDrop(winner: Player) {
